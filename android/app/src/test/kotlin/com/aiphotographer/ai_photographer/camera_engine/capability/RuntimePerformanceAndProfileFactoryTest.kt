@@ -79,6 +79,21 @@ class RuntimePerformanceAndProfileFactoryTest {
     }
 
     @Test
+    fun `low-light 16-17 fps sensor AE stays BALANCED instead of trapping in SAFE`() {
+        val mgr = RuntimePerformanceManager(initialMode = RuntimeQualityMode.FULL)
+        val indoorNight = RuntimeTelemetrySample(
+            previewFps = 16.8,
+            gpuFrameLatencyMs = 4.8,
+            aiLatencyMs = 1.2,
+            availableRamMb = 2200L,
+            totalRamMb = 5572L,
+            heapUsedRatio = 0.25f,
+            thermalTier = BridgeThermalTier.NOMINAL,
+        )
+        assertEquals(RuntimeQualityMode.BALANCED, mgr.evaluate(indoorNight))
+    }
+
+    @Test
     fun `ProcessingProfileFactory enforces STANDARD baseline and ADVANCED graceful fallbacks`() {
         val flags = fullFlags()
         val stdFull = ProcessingProfileFactory.create(ProcessingSystem.STANDARD, RuntimeQualityMode.FULL, flags)

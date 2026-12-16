@@ -57,14 +57,14 @@ class RuntimePerformanceManager(
 
         if (s.thermalTier == BridgeThermalTier.SEVERE || s.thermalTier == BridgeThermalTier.CRITICAL ||
             s.isLowMemoryActive || s.availableRamMb < 220L || heap > 0.90f ||
-            (fps in 0.0..17.99) || gpuMs > 38.0 || aiMs > 160.0
+            (fps in 0.0..11.99) || gpuMs > 38.0 || aiMs > 160.0
         ) return RuntimeQualityMode.SAFE
 
         if (s.thermalTier == BridgeThermalTier.MODERATE || s.availableRamMb < 420L || heap > 0.80f ||
-            (fps in 0.0..23.99) || gpuMs > 24.0 || aiMs > 105.0
+            (fps in 0.0..15.49) || gpuMs > 24.0 || aiMs > 105.0
         ) return RuntimeQualityMode.CONSERVATIVE
 
-        if (s.availableRamMb < 650L || heap > 0.72f || (fps in 0.0..27.49) || gpuMs > 16.5 || aiMs > 65.0) {
+        if (s.availableRamMb < 650L || heap > 0.72f || (fps in 0.0..21.99) || gpuMs > 16.5 || aiMs > 65.0) {
             return RuntimeQualityMode.BALANCED
         }
         return RuntimeQualityMode.FULL
@@ -82,7 +82,7 @@ class RuntimePerformanceManager(
             RuntimeQualityMode.CONSERVATIVE ->
                 (s.thermalTier == BridgeThermalTier.NOMINAL || s.thermalTier == BridgeThermalTier.MODERATE) &&
                     s.availableRamMb >= 300L && heap <= 0.84f &&
-                    (fps < 0.0 || fps >= 20.5) && (gpuMs < 0.0 || gpuMs <= 30.0) && (aiMs < 0.0 || aiMs <= 125.0)
+                    (fps < 0.0 || fps >= 14.0) && (gpuMs < 0.0 || gpuMs <= 30.0) && (aiMs < 0.0 || aiMs <= 125.0)
             RuntimeQualityMode.BALANCED ->
                 s.thermalTier == BridgeThermalTier.NOMINAL &&
                     s.availableRamMb >= 500L && heap <= 0.75f &&

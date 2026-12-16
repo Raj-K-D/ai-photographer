@@ -19,6 +19,17 @@ class FrameCadenceTracker(initialTargetFps: Int = 10) {
     private val analysisFrames = AtomicInteger(0)
     private val droppedFrames = AtomicInteger(0)
     private var aiLatencySumMs: Double = 0.0
+    private var warmupWindowsRemaining = 1
+
+    @Synchronized
+    fun reset(nowMs: Long = SystemClock.elapsedRealtime()) {
+        windowStartMs = nowMs
+        previewFrames.set(0)
+        analysisFrames.set(0)
+        droppedFrames.set(0)
+        aiLatencySumMs = 0.0
+        warmupWindowsRemaining = 1
+    }
 
     fun updateMaxTargetFps(fps: Int) {
         maxTargetFps = fps.coerceAtLeast(1)
@@ -55,6 +66,10 @@ class FrameCadenceTracker(initialTargetFps: Int = 10) {
         val avgAiMs = aiLatencySumMs / analyzed
         aiLatencySumMs = 0.0
         windowStartMs = nowMs
+        if (warmupWindowsRemaining > 0) {
+            warmupWindowsRemaining--
+            return null
+        }
 
         return PipelineMetricsDto(
             previewFps = preview / secs,

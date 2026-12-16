@@ -411,6 +411,7 @@ class CameraSessionController(
             else -> RuntimeQualityMode.FULL
         }
         runtimePerformanceManager.reset(initialMode)
+        cadenceTracker.reset()
         val initialProfile = ProcessingProfileFactory.create(selection.system, initialMode, selection.featureFlags)
         applyProfile(initialProfile)
 

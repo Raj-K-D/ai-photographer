@@ -55,6 +55,7 @@ class Gles3ShaderRenderer(
 
     @Volatile
     private var gpuFrameEmaMs: Double = 0.0
+    private var renderedFrames = 0
 
     init {
         runSync { initEglAndShader() }
@@ -159,8 +160,11 @@ class Gles3ShaderRenderer(
 
         EGL14.eglSwapBuffers(eglDisplay, outputSurface)
         val ms = (System.nanoTime() - tStart) / 1_000_000.0
-        gpuFrameEmaMs = if (gpuFrameEmaMs <= 0.0) ms else (0.2 * ms + 0.8 * gpuFrameEmaMs)
-        DeviceCapabilityManager.recordLiveGpuFrameTimeMs(ms)
+        renderedFrames++
+        if (renderedFrames > 2) {
+            gpuFrameEmaMs = if (gpuFrameEmaMs <= 0.0) ms else (0.2 * ms + 0.8 * gpuFrameEmaMs)
+            DeviceCapabilityManager.recordLiveGpuFrameTimeMs(ms)
+        }
         onPreviewFrameRendered()
     }
 
