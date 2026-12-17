@@ -402,40 +402,89 @@ data class AiTelemetryDto (
 
 /** Generated class from Pigeon that represents data sent in messages. */
 data class CaptureResultDto (
+  val photoId: String,
   val processedPath: String,
   val originalPath: String,
   val width: Long,
   val height: Long,
   val hdrUsed: Boolean,
+  val moodApplied: BridgeMood,
   val systemUsed: BridgeProcessingSystem,
   val qualityModeUsed: BridgeRuntimeQualityMode
 )
  {
   companion object {
     fun fromList(pigeonVar_list: List<Any?>): CaptureResultDto {
-      val processedPath = pigeonVar_list[0] as String
-      val originalPath = pigeonVar_list[1] as String
-      val width = pigeonVar_list[2] as Long
-      val height = pigeonVar_list[3] as Long
-      val hdrUsed = pigeonVar_list[4] as Boolean
-      val systemUsed = pigeonVar_list[5] as BridgeProcessingSystem
-      val qualityModeUsed = pigeonVar_list[6] as BridgeRuntimeQualityMode
-      return CaptureResultDto(processedPath, originalPath, width, height, hdrUsed, systemUsed, qualityModeUsed)
+      val photoId = pigeonVar_list[0] as String
+      val processedPath = pigeonVar_list[1] as String
+      val originalPath = pigeonVar_list[2] as String
+      val width = pigeonVar_list[3] as Long
+      val height = pigeonVar_list[4] as Long
+      val hdrUsed = pigeonVar_list[5] as Boolean
+      val moodApplied = pigeonVar_list[6] as BridgeMood
+      val systemUsed = pigeonVar_list[7] as BridgeProcessingSystem
+      val qualityModeUsed = pigeonVar_list[8] as BridgeRuntimeQualityMode
+      return CaptureResultDto(photoId, processedPath, originalPath, width, height, hdrUsed, moodApplied, systemUsed, qualityModeUsed)
     }
   }
   fun toList(): List<Any?> {
     return listOf(
+      photoId,
       processedPath,
       originalPath,
       width,
       height,
       hdrUsed,
+      moodApplied,
       systemUsed,
       qualityModeUsed,
     )
   }
   override fun equals(other: Any?): Boolean {
     if (other !is CaptureResultDto) {
+      return false
+    }
+    if (this === other) {
+      return true
+    }
+    return CameraBridgePigeonUtils.deepEquals(toList(), other.toList())  }
+
+  override fun hashCode(): Int = toList().hashCode()
+}
+
+/** Generated class from Pigeon that represents data sent in messages. */
+data class CaptureEditDto (
+  val photoId: String,
+  val mood: BridgeMood,
+  val exposureOffset: Double,
+  val contrastOffset: Double,
+  val saturationOffset: Double,
+  val warmthOffset: Double
+)
+ {
+  companion object {
+    fun fromList(pigeonVar_list: List<Any?>): CaptureEditDto {
+      val photoId = pigeonVar_list[0] as String
+      val mood = pigeonVar_list[1] as BridgeMood
+      val exposureOffset = pigeonVar_list[2] as Double
+      val contrastOffset = pigeonVar_list[3] as Double
+      val saturationOffset = pigeonVar_list[4] as Double
+      val warmthOffset = pigeonVar_list[5] as Double
+      return CaptureEditDto(photoId, mood, exposureOffset, contrastOffset, saturationOffset, warmthOffset)
+    }
+  }
+  fun toList(): List<Any?> {
+    return listOf(
+      photoId,
+      mood,
+      exposureOffset,
+      contrastOffset,
+      saturationOffset,
+      warmthOffset,
+    )
+  }
+  override fun equals(other: Any?): Boolean {
+    if (other !is CaptureEditDto) {
       return false
     }
     if (this === other) {
@@ -549,6 +598,11 @@ private open class CameraBridgePigeonCodec : StandardMessageCodec() {
       }
       142.toByte() -> {
         return (readValue(buffer) as? List<Any?>)?.let {
+          CaptureEditDto.fromList(it)
+        }
+      }
+      143.toByte() -> {
+        return (readValue(buffer) as? List<Any?>)?.let {
           CameraErrorDto.fromList(it)
         }
       }
@@ -609,8 +663,12 @@ private open class CameraBridgePigeonCodec : StandardMessageCodec() {
         stream.write(141)
         writeValue(stream, value.toList())
       }
-      is CameraErrorDto -> {
+      is CaptureEditDto -> {
         stream.write(142)
+        writeValue(stream, value.toList())
+      }
+      is CameraErrorDto -> {
+        stream.write(143)
         writeValue(stream, value.toList())
       }
       else -> super.writeValue(stream, value)
@@ -625,6 +683,7 @@ interface CameraHostApi {
   fun bindCamera(lens: BridgeLensDirection, callback: (Result<CameraCapabilitiesDto>) -> Unit)
   fun disposeCamera(callback: (Result<Unit>) -> Unit)
   fun capturePhoto(callback: (Result<CaptureResultDto>) -> Unit)
+  fun reprocessPhoto(edit: CaptureEditDto, callback: (Result<CaptureResultDto>) -> Unit)
   fun switchLens(lens: BridgeLensDirection, callback: (Result<CameraCapabilitiesDto>) -> Unit)
   fun setZoom(ratio: Double)
   fun setExposureBias(evStops: Double)
@@ -703,6 +762,26 @@ interface CameraHostApi {
         if (api != null) {
           channel.setMessageHandler { _, reply ->
             api.capturePhoto{ result: Result<CaptureResultDto> ->
+              val error = result.exceptionOrNull()
+              if (error != null) {
+                reply.reply(CameraBridgePigeonUtils.wrapError(error))
+              } else {
+                val data = result.getOrNull()
+                reply.reply(CameraBridgePigeonUtils.wrapResult(data))
+              }
+            }
+          }
+        } else {
+          channel.setMessageHandler(null)
+        }
+      }
+      run {
+        val channel = BasicMessageChannel<Any?>(binaryMessenger, "dev.flutter.pigeon.ai_photographer.CameraHostApi.reprocessPhoto$separatedMessageChannelSuffix", codec)
+        if (api != null) {
+          channel.setMessageHandler { message, reply ->
+            val args = message as List<Any?>
+            val editArg = args[0] as CaptureEditDto
+            api.reprocessPhoto(editArg) { result: Result<CaptureResultDto> ->
               val error = result.exceptionOrNull()
               if (error != null) {
                 reply.reply(CameraBridgePigeonUtils.wrapError(error))

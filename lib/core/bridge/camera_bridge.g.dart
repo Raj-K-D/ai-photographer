@@ -432,14 +432,18 @@ class AiTelemetryDto {
 
 class CaptureResultDto {
   CaptureResultDto({
+    required this.photoId,
     required this.processedPath,
     required this.originalPath,
     required this.width,
     required this.height,
     required this.hdrUsed,
+    required this.moodApplied,
     required this.systemUsed,
     required this.qualityModeUsed,
   });
+
+  String photoId;
 
   String processedPath;
 
@@ -451,17 +455,21 @@ class CaptureResultDto {
 
   bool hdrUsed;
 
+  BridgeMood moodApplied;
+
   BridgeProcessingSystem systemUsed;
 
   BridgeRuntimeQualityMode qualityModeUsed;
 
   List<Object?> _toList() {
     return <Object?>[
+      photoId,
       processedPath,
       originalPath,
       width,
       height,
       hdrUsed,
+      moodApplied,
       systemUsed,
       qualityModeUsed,
     ];
@@ -473,13 +481,15 @@ class CaptureResultDto {
   static CaptureResultDto decode(Object result) {
     result as List<Object?>;
     return CaptureResultDto(
-      processedPath: result[0]! as String,
-      originalPath: result[1]! as String,
-      width: result[2]! as int,
-      height: result[3]! as int,
-      hdrUsed: result[4]! as bool,
-      systemUsed: result[5]! as BridgeProcessingSystem,
-      qualityModeUsed: result[6]! as BridgeRuntimeQualityMode,
+      photoId: result[0]! as String,
+      processedPath: result[1]! as String,
+      originalPath: result[2]! as String,
+      width: result[3]! as int,
+      height: result[4]! as int,
+      hdrUsed: result[5]! as bool,
+      moodApplied: result[6]! as BridgeMood,
+      systemUsed: result[7]! as BridgeProcessingSystem,
+      qualityModeUsed: result[8]! as BridgeRuntimeQualityMode,
     );
   }
 
@@ -487,6 +497,72 @@ class CaptureResultDto {
   // ignore: avoid_equals_and_hash_code_on_mutable_classes
   bool operator ==(Object other) {
     if (other is! CaptureResultDto || other.runtimeType != runtimeType) {
+      return false;
+    }
+    if (identical(this, other)) {
+      return true;
+    }
+    return _deepEquals(encode(), other.encode());
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  int get hashCode => Object.hashAll(_toList())
+;
+}
+
+class CaptureEditDto {
+  CaptureEditDto({
+    required this.photoId,
+    required this.mood,
+    required this.exposureOffset,
+    required this.contrastOffset,
+    required this.saturationOffset,
+    required this.warmthOffset,
+  });
+
+  String photoId;
+
+  BridgeMood mood;
+
+  double exposureOffset;
+
+  double contrastOffset;
+
+  double saturationOffset;
+
+  double warmthOffset;
+
+  List<Object?> _toList() {
+    return <Object?>[
+      photoId,
+      mood,
+      exposureOffset,
+      contrastOffset,
+      saturationOffset,
+      warmthOffset,
+    ];
+  }
+
+  Object encode() {
+    return _toList();  }
+
+  static CaptureEditDto decode(Object result) {
+    result as List<Object?>;
+    return CaptureEditDto(
+      photoId: result[0]! as String,
+      mood: result[1]! as BridgeMood,
+      exposureOffset: result[2]! as double,
+      contrastOffset: result[3]! as double,
+      saturationOffset: result[4]! as double,
+      warmthOffset: result[5]! as double,
+    );
+  }
+
+  @override
+  // ignore: avoid_equals_and_hash_code_on_mutable_classes
+  bool operator ==(Object other) {
+    if (other is! CaptureEditDto || other.runtimeType != runtimeType) {
       return false;
     }
     if (identical(this, other)) {
@@ -599,8 +675,11 @@ class _PigeonCodec extends StandardMessageCodec {
     }    else if (value is CaptureResultDto) {
       buffer.putUint8(141);
       writeValue(buffer, value.encode());
-    }    else if (value is CameraErrorDto) {
+    }    else if (value is CaptureEditDto) {
       buffer.putUint8(142);
+      writeValue(buffer, value.encode());
+    }    else if (value is CameraErrorDto) {
+      buffer.putUint8(143);
       writeValue(buffer, value.encode());
     } else {
       super.writeValue(buffer, value);
@@ -645,6 +724,8 @@ class _PigeonCodec extends StandardMessageCodec {
       case 141: 
         return CaptureResultDto.decode(readValue(buffer)!);
       case 142: 
+        return CaptureEditDto.decode(readValue(buffer)!);
+      case 143: 
         return CameraErrorDto.decode(readValue(buffer)!);
       default:
         return super.readValueOfType(type, buffer);
@@ -752,6 +833,34 @@ class CameraHostApi {
       binaryMessenger: pigeonVar_binaryMessenger,
     );
     final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(null);
+    final List<Object?>? pigeonVar_replyList =
+        await pigeonVar_sendFuture as List<Object?>?;
+    if (pigeonVar_replyList == null) {
+      throw _createConnectionError(pigeonVar_channelName);
+    } else if (pigeonVar_replyList.length > 1) {
+      throw PlatformException(
+        code: pigeonVar_replyList[0]! as String,
+        message: pigeonVar_replyList[1] as String?,
+        details: pigeonVar_replyList[2],
+      );
+    } else if (pigeonVar_replyList[0] == null) {
+      throw PlatformException(
+        code: 'null-error',
+        message: 'Host platform returned null value for non-null return value.',
+      );
+    } else {
+      return (pigeonVar_replyList[0] as CaptureResultDto?)!;
+    }
+  }
+
+  Future<CaptureResultDto> reprocessPhoto(CaptureEditDto edit) async {
+    final String pigeonVar_channelName = 'dev.flutter.pigeon.ai_photographer.CameraHostApi.reprocessPhoto$pigeonVar_messageChannelSuffix';
+    final BasicMessageChannel<Object?> pigeonVar_channel = BasicMessageChannel<Object?>(
+      pigeonVar_channelName,
+      pigeonChannelCodec,
+      binaryMessenger: pigeonVar_binaryMessenger,
+    );
+    final Future<Object?> pigeonVar_sendFuture = pigeonVar_channel.send(<Object?>[edit]);
     final List<Object?>? pigeonVar_replyList =
         await pigeonVar_sendFuture as List<Object?>?;
     if (pigeonVar_replyList == null) {

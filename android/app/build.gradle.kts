@@ -30,6 +30,10 @@ android {
         unitTests.isReturnDefaultValues = true
     }
 
+    androidResources {
+        noCompress += listOf("frag", "vert")
+    }
+
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("debug")

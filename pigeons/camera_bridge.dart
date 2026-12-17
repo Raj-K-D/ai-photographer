@@ -137,22 +137,44 @@ class AiTelemetryDto {
 
 class CaptureResultDto {
   CaptureResultDto({
+    required this.photoId,
     required this.processedPath,
     required this.originalPath,
     required this.width,
     required this.height,
     required this.hdrUsed,
+    required this.moodApplied,
     required this.systemUsed,
     required this.qualityModeUsed,
   });
 
+  String photoId;
   String processedPath;
   String originalPath;
   int width;
   int height;
   bool hdrUsed;
+  BridgeMood moodApplied;
   BridgeProcessingSystem systemUsed;
   BridgeRuntimeQualityMode qualityModeUsed;
+}
+
+class CaptureEditDto {
+  CaptureEditDto({
+    required this.photoId,
+    required this.mood,
+    required this.exposureOffset,
+    required this.contrastOffset,
+    required this.saturationOffset,
+    required this.warmthOffset,
+  });
+
+  String photoId;
+  BridgeMood mood;
+  double exposureOffset;
+  double contrastOffset;
+  double saturationOffset;
+  double warmthOffset;
 }
 
 class CameraErrorDto {
@@ -180,6 +202,9 @@ abstract class CameraHostApi {
 
   @async
   CaptureResultDto capturePhoto();
+
+  @async
+  CaptureResultDto reprocessPhoto(CaptureEditDto edit);
 
   @async
   CameraCapabilitiesDto switchLens(BridgeLensDirection lens);
