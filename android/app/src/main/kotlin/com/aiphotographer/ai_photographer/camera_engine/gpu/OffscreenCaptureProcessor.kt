@@ -167,6 +167,8 @@ object OffscreenCaptureProcessor {
             } else {
                 srcBmp
             }
+            val uploadW = uploadBmp.width
+            val uploadH = uploadBmp.height
 
             program = AiLookProgram.compile(context, externalOes = false)
             GLES30.glGenTextures(1, srcTex, 0)
@@ -210,6 +212,8 @@ object OffscreenCaptureProcessor {
                         texMatrix = texMatrix,
                         uniforms = uniforms,
                         preferredLutDimension = profile.lutDimension,
+                        sourceWidth = uploadW,
+                        sourceHeight = uploadH,
                         ditherStrength = dither,
                     )
 

@@ -3,8 +3,8 @@ package com.aiphotographer.ai_photographer.camera_engine.gpu
 import java.util.Properties
 
 /**
- * Semantic Tone x Color and skin-protection shader uniforms shared across live preview,
- * JPEG export, and non-destructive post-capture editing.
+ * Semantic Tone x Color, skin-protection, and optical clarity uniforms shared across
+ * live preview, JPEG export, and non-destructive post-capture editing.
  */
 data class ProcessingUniforms(
     val lutIndex: Int = 0,
@@ -17,6 +17,9 @@ data class ProcessingUniforms(
     val skinProtect: Float = 0.82f,
     val highlightRolloff: Float = 0.35f,
     val shadowLift: Float = 0.10f,
+    val sharpenAmount: Float = 0.36f,
+    val clarity: Float = 0.16f,
+    val vibrance: Float = 0.14f,
     val bypass: Float = 0.0f,
 ) {
     fun clamped(): ProcessingUniforms = copy(
@@ -30,6 +33,9 @@ data class ProcessingUniforms(
         skinProtect = skinProtect.coerceIn(0.0f, 1.0f),
         highlightRolloff = highlightRolloff.coerceIn(0.0f, 1.0f),
         shadowLift = shadowLift.coerceIn(0.0f, 1.0f),
+        sharpenAmount = sharpenAmount.coerceIn(0.0f, 1.0f),
+        clarity = clarity.coerceIn(0.0f, 0.6f),
+        vibrance = vibrance.coerceIn(-0.5f, 0.8f),
         bypass = if (bypass >= 0.5f) 1.0f else 0.0f,
     )
 
@@ -48,6 +54,7 @@ data class ProcessingUniforms(
             exposureGain = exposureGain + exposureOffset,
             contrast = contrast + contrastOffset,
             saturation = if (isBw) -1.0f else saturation + saturationOffset,
+            vibrance = if (isBw) 0.0f else vibrance,
             warmth = if (isBw) 0.0f else warmth + warmthOffset,
             tint = if (isBw) 0.0f else tint,
             skinProtect = if (isBw) 0.0f else skinProtect,
@@ -66,6 +73,9 @@ data class ProcessingUniforms(
         props.setProperty("skinProtect", skinProtect.toString())
         props.setProperty("highlightRolloff", highlightRolloff.toString())
         props.setProperty("shadowLift", shadowLift.toString())
+        props.setProperty("sharpenAmount", sharpenAmount.toString())
+        props.setProperty("clarity", clarity.toString())
+        props.setProperty("vibrance", vibrance.toString())
         props.setProperty("bypass", bypass.toString())
     }
 
@@ -83,6 +93,9 @@ data class ProcessingUniforms(
             skinProtect = props.getProperty("skinProtect")?.toFloatOrNull() ?: 0.82f,
             highlightRolloff = props.getProperty("highlightRolloff")?.toFloatOrNull() ?: 0.35f,
             shadowLift = props.getProperty("shadowLift")?.toFloatOrNull() ?: 0.10f,
+            sharpenAmount = props.getProperty("sharpenAmount")?.toFloatOrNull() ?: 0.36f,
+            clarity = props.getProperty("clarity")?.toFloatOrNull() ?: 0.16f,
+            vibrance = props.getProperty("vibrance")?.toFloatOrNull() ?: 0.14f,
             bypass = props.getProperty("bypass")?.toFloatOrNull() ?: 0.0f,
         ).clamped()
     }
@@ -109,6 +122,9 @@ class UniformSmoother(private val alpha: Float = 0.20f) {
             skinProtect = lerp(current.skinProtect, t.skinProtect),
             highlightRolloff = lerp(current.highlightRolloff, t.highlightRolloff),
             shadowLift = lerp(current.shadowLift, t.shadowLift),
+            sharpenAmount = lerp(current.sharpenAmount, t.sharpenAmount),
+            clarity = lerp(current.clarity, t.clarity),
+            vibrance = lerp(current.vibrance, t.vibrance),
             bypass = t.bypass,
         ).clamped()
         return current

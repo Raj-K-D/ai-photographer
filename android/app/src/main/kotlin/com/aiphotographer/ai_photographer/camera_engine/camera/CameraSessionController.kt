@@ -2,20 +2,33 @@ package com.aiphotographer.ai_photographer.camera_engine.camera
 
 import android.app.Activity
 import android.content.Context
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.view.Display
 import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.Camera2Interop
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.DisplayOrientedMeteringPointFactory
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -107,6 +120,12 @@ class CameraSessionController(
     @Volatile
     private var latestEffectiveMood: BridgeMood = BridgeMood.NATURAL
 
+    @Volatile
+    private var latestAfState: Int = CaptureResult.CONTROL_AF_STATE_INACTIVE
+
+    private var lastUserFocusAtMs: Long = 0L
+    private var lastFaceMeterAtMs: Long = 0L
+    private var lastFaceCenter: Pair<Float, Float>? = null
     private var currentZoom = 1.0
     private var thermalListenerRegistered = false
     private val thermalListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -182,6 +201,47 @@ class CameraSessionController(
         val snapshotProfile = activeProfile
         val capturedUniforms = latestUniforms.copy(bypass = if (lookPrefs.rawPreviewBypass) 1.0f else 0.0f)
         val capturedMood = latestEffectiveMood
+
+        val afSettled = latestAfState == CaptureResult.CONTROL_AF_STATE_PASSIVE_FOCUSED ||
+            latestAfState == CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+        val cam = camera
+        val display = currentDisplay()
+        if (afSettled || cam == null || display == null) {
+            executeTakePicture(capture, snapshotProfile, capturedUniforms, capturedMood, callback)
+            return
+        }
+
+        // Wait briefly for AF convergence when moving from near to >2m subjects.
+        var fired = false
+        val target = aiCoordinator.lastPrimaryFaceCenter ?: (0.5f to 0.5f)
+        val pt = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f).createPoint(target.first, target.second)
+        val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF)
+            .setAutoCancelDuration(2, TimeUnit.SECONDS)
+            .build()
+        val afFuture = cam.cameraControl.startFocusAndMetering(action)
+        val timeoutRunnable = Runnable {
+            if (!fired) {
+                fired = true
+                executeTakePicture(capture, snapshotProfile, capturedUniforms, capturedMood, callback)
+            }
+        }
+        mainHandler.postDelayed(timeoutRunnable, 450L)
+        afFuture.addListener({
+            mainHandler.removeCallbacks(timeoutRunnable)
+            if (!fired) {
+                fired = true
+                executeTakePicture(capture, snapshotProfile, capturedUniforms, capturedMood, callback)
+            }
+        }, ContextCompat.getMainExecutor(activity))
+    }
+
+    private fun executeTakePicture(
+        capture: ImageCapture,
+        snapshotProfile: ProcessingProfile,
+        capturedUniforms: ProcessingUniforms,
+        capturedMood: BridgeMood,
+        callback: (Result<CaptureResultDto>) -> Unit,
+    ) {
         val photoId = "IMG_${System.currentTimeMillis()}"
         val tempFile = File(activity.cacheDir, "$photoId.jpg")
         val opts = ImageCapture.OutputFileOptions.Builder(tempFile).build()
@@ -261,15 +321,19 @@ class CameraSessionController(
 
     override fun setFocusPoint(nx: Double, ny: Double) {
         val cam = camera ?: return
-        val p = previewUseCase ?: return
-        val res = p.resolutionInfo?.resolution ?: return
-        val factory = androidx.camera.core.SurfaceOrientedMeteringPointFactory(res.width.toFloat(), res.height.toFloat())
-        val pt = factory.createPoint(nx.toFloat().coerceIn(0f, 1f) * res.width, ny.toFloat().coerceIn(0f, 1f) * res.height)
+        val display = currentDisplay() ?: return
+        lastUserFocusAtMs = SystemClock.elapsedRealtime()
+        val factory = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f)
+        val pt = factory.createPoint(nx.toFloat().coerceIn(0f, 1f), ny.toFloat().coerceIn(0f, 1f))
         val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-            .setAutoCancelDuration(3, TimeUnit.SECONDS)
+            .setAutoCancelDuration(5, TimeUnit.SECONDS)
             .build()
         mainHandler.post { cam.cameraControl.startFocusAndMetering(action) }
     }
+
+    @Suppress("DEPRECATION")
+    private fun currentDisplay(): Display? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) activity.display else activity.windowManager.defaultDisplay
 
     override fun reprocessPhoto(edit: CaptureEditDto, callback: (Result<CaptureResultDto>) -> Unit) {
         val snapshotProfile = activeProfile
@@ -325,6 +389,7 @@ class CameraSessionController(
         mainHandler.post {
             runCatching {
                 unregisterThermalListener()
+                aiCoordinator.close()
                 cameraProvider?.unbindAll()
                 camera = null
                 imageCapture = null
@@ -345,22 +410,46 @@ class CameraSessionController(
         }
     }
 
+    @OptIn(ExperimentalCamera2Interop::class)
     private fun bindCameraOnMainThread(provider: ProcessCameraProvider, lens: BridgeLensDirection): CameraCapabilitiesDto {
         val owner = activity as LifecycleOwner
         val selector = if (lens == BridgeLensDirection.FRONT) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val renderer = requireNotNull(shaderRenderer) { "Renderer not initialized" }
+        val ratio43 = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .build()
 
-        val preview = Preview.Builder().build().apply {
+        val previewBuilder = Preview.Builder().setResolutionSelector(ratio43)
+        Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(
+            object : CameraCaptureSession.CaptureCallback() {
+                override fun onCaptureCompleted(
+                    session: CameraCaptureSession,
+                    request: CaptureRequest,
+                    result: TotalCaptureResult,
+                ) {
+                    result.get(CaptureResult.CONTROL_AF_STATE)?.let { latestAfState = it }
+                }
+            },
+        )
+        val preview = previewBuilder.build().apply {
             setSurfaceProvider { req ->
                 val res = req.resolution
                 val inputSurf = renderer.createCameraInputSurface(res.width, res.height)
                 req.provideSurface(inputSurf, ContextCompat.getMainExecutor(activity)) {}
             }
         }
-        val capture = ImageCapture.Builder()
+
+        val captureBuilder = ImageCapture.Builder()
+            .setResolutionSelector(ratio43)
             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-            .build()
+        val captureExt = Camera2Interop.Extender(captureBuilder)
+        captureExt.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        captureExt.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
+        captureExt.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
+        val capture = captureBuilder.build()
+
         val analysis = ImageAnalysis.Builder()
+            .setResolutionSelector(ratio43)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .build()
@@ -373,10 +462,16 @@ class CameraSessionController(
                     return@setAnalyzer
                 }
                 val t0 = System.nanoTime()
-                val decision = aiCoordinator.processFrame(image, lookPrefs, nowMs)
+                val decision = aiCoordinator.processFrame(
+                    imageProxy = image,
+                    isFrontCamera = (lens == BridgeLensDirection.FRONT),
+                    prefs = lookPrefs,
+                    nowMs = nowMs,
+                )
                 latestUniforms = decision.uniforms
                 latestEffectiveMood = decision.effectiveMood
                 renderer.setTargetUniforms(decision.uniforms)
+                maybeMeterPrimaryFace(nowMs)
                 val aiMs = (System.nanoTime() - t0) / 1_000_000.0
                 val gpuMs = renderer.latestGpuFrameTimeMs()
                 val mem = DeviceCapabilityManager.readMemoryCapabilities(activity)
@@ -557,6 +652,24 @@ class CameraSessionController(
             applyProfile(nextProfile)
             mainHandler.post { telemetryApi.onCapabilitiesUpdated(buildCapabilitiesDto(updatedSnap)) {} }
         }
+    }
+
+    private fun maybeMeterPrimaryFace(nowMs: Long) {
+        val face = aiCoordinator.lastPrimaryFaceCenter ?: return
+        if ((nowMs - lastUserFocusAtMs) < 5000L || (nowMs - lastFaceMeterAtMs) < 2000L) return
+        val movedEnough = lastFaceCenter?.let {
+            kotlin.math.abs(it.first - face.first) > 0.10f || kotlin.math.abs(it.second - face.second) > 0.10f
+        } ?: true
+        if (!movedEnough) return
+        val cam = camera ?: return
+        val display = currentDisplay() ?: return
+        lastFaceMeterAtMs = nowMs
+        lastFaceCenter = face
+        val pt = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f).createPoint(face.first, face.second)
+        val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AF)
+            .setAutoCancelDuration(4, TimeUnit.SECONDS)
+            .build()
+        mainHandler.post { cam.cameraControl.startFocusAndMetering(action) }
     }
 
     private fun applyProfile(profile: ProcessingProfile) {

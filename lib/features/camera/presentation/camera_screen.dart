@@ -92,17 +92,20 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
               ),
             ),
             Expanded(
-              child: LayoutBuilder(
-                builder: (context, constraints) => GestureDetector(
-                  onTapDown: (d) {
-                    final nx = (d.localPosition.dx / constraints.maxWidth).clamp(0.0, 1.0);
-                    final ny = (d.localPosition.dy / constraints.maxHeight).clamp(0.0, 1.0);
-                    ctrl.setFocusPoint(nx, ny);
-                  },
-                  child: Center(
-                    child: s.textureId != null
-                        ? AspectRatio(aspectRatio: 3 / 4, child: Texture(textureId: s.textureId!))
-                        : const CircularProgressIndicator(),
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: 3 / 4,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) => GestureDetector(
+                      onTapDown: (d) {
+                        final nx = (d.localPosition.dx / constraints.maxWidth).clamp(0.0, 1.0);
+                        final ny = (d.localPosition.dy / constraints.maxHeight).clamp(0.0, 1.0);
+                        ctrl.setFocusPoint(nx, ny);
+                      },
+                      child: s.textureId != null
+                          ? Texture(textureId: s.textureId!)
+                          : const Center(child: CircularProgressIndicator()),
+                    ),
                   ),
                 ),
               ),
@@ -110,9 +113,26 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
             if (s.aiTelemetry != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 4),
-                child: Text(
-                  '${s.aiTelemetry!.sceneLabel} · ${caps?.featureSummary ?? ''}',
-                  style: const TextStyle(color: Colors.white70, fontSize: 11),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Text(
+                      '${s.aiTelemetry!.sceneLabel} · ${caps?.featureSummary ?? ''}',
+                      style: const TextStyle(color: Colors.white70, fontSize: 11),
+                    ),
+                    if ((caps?.maxZoomRatio ?? 1.0) >= 2.0) ...[
+                      const SizedBox(width: 10),
+                      GestureDetector(
+                        onTap: () => ctrl.setZoom(1.0),
+                        child: const Text('1x', style: TextStyle(color: Colors.white, fontSize: 11)),
+                      ),
+                      const SizedBox(width: 8),
+                      GestureDetector(
+                        onTap: () => ctrl.setZoom(2.0),
+                        child: const Text('2x', style: TextStyle(color: Colors.amber, fontSize: 11)),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             SizedBox(

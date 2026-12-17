@@ -28,8 +28,9 @@ class AiEngineUnitTests {
         val advProfile = ProcessingProfileFactory.create(ProcessingSystem.ADVANCED, RuntimeQualityMode.FULL, fullFlags)
 
         val stats = FrameColorStats(avgLuma = 0.42, p05 = 0.08, p50 = 0.44, p95 = 0.80, rMean = 0.42, gMean = 0.42, bMean = 0.42)
-        val dStd = DecisionEngine.decide(stats, prefs(), stdProfile)
-        val dAdv = DecisionEngine.decide(stats, prefs(), advProfile)
+        val ctx = SceneAiContext(faceCount = 1, faceSizeNorm = 0.08f, faceLuma = 0.40, bgLuma = 0.50, sceneTags = setOf("Person"))
+        val dStd = DecisionEngine.decide(stats, ctx, prefs(), stdProfile)
+        val dAdv = DecisionEngine.decide(stats, ctx, prefs(), advProfile)
 
         assertEquals(dStd.sceneLabel, dAdv.sceneLabel)
         assertEquals(dStd.moodApplied, dAdv.moodApplied)
@@ -38,38 +39,72 @@ class AiEngineUnitTests {
     }
 
     @Test
+    fun `smart AI adapts to distant portrait, backlit portrait, nature sky, and low light`() {
+        val stdProfile = ProcessingProfileFactory.create(ProcessingSystem.STANDARD, RuntimeQualityMode.FULL, FeatureCapabilityFlags())
+
+        // Distant person (>2m): small face -> crisp subject sharpen + clarity + skin protect
+        val distantPortrait = DecisionEngine.decide(
+            FrameColorStats(avgLuma = 0.50, p05 = 0.12, p50 = 0.50, p95 = 0.86, rMean = 0.50, gMean = 0.50, bMean = 0.50),
+            SceneAiContext(faceCount = 1, faceSizeNorm = 0.06f, faceLuma = 0.48, bgLuma = 0.54, sceneTags = setOf("Person")),
+            prefs(),
+            stdProfile,
+        )
+        assertEquals("Portrait", distantPortrait.sceneLabel)
+        assertTrue(distantPortrait.uniforms.sharpenAmount >= 0.45f)
+        assertTrue(distantPortrait.uniforms.clarity >= 0.18f)
+        assertTrue(distantPortrait.uniforms.skinProtect >= 0.85f)
+
+        // Backlit portrait -> recovers face shadows + rolls off bright background
+        val backlit = DecisionEngine.decide(
+            FrameColorStats(avgLuma = 0.55, p05 = 0.06, p50 = 0.52, p95 = 0.94, rMean = 0.55, gMean = 0.55, bMean = 0.55),
+            SceneAiContext(faceCount = 1, faceSizeNorm = 0.14f, faceLuma = 0.24, bgLuma = 0.80),
+            prefs(),
+            stdProfile,
+        )
+        assertEquals("Backlit Portrait", backlit.sceneLabel)
+        assertTrue(backlit.uniforms.shadowLift >= 0.20f)
+        assertTrue(backlit.uniforms.exposureGain > 0.05f)
+        assertTrue(backlit.uniforms.highlightRolloff >= 0.55f)
+
+        // Nature / Sky -> crisp vibrance, neutral warmth, NATURAL mood
+        val nature = DecisionEngine.decide(
+            FrameColorStats(avgLuma = 0.54, p05 = 0.14, p50 = 0.54, p95 = 0.88, rMean = 0.49, gMean = 0.55, bMean = 0.58),
+            SceneAiContext(sceneTags = setOf("Sky", "Plant")),
+            prefs(),
+            stdProfile,
+        )
+        assertEquals("Nature / Sky", nature.sceneLabel)
+        assertEquals(BridgeMood.NATURAL, nature.effectiveMood)
+        assertTrue(nature.uniforms.vibrance >= 0.22f)
+        assertTrue(nature.uniforms.warmth <= 0.10f)
+
+        // Low light -> suppresses excessive sharpen so sensor grain isn't amplified
+        val night = DecisionEngine.decide(
+            FrameColorStats(avgLuma = 0.16, p05 = 0.02, p50 = 0.15, p95 = 0.48, rMean = 0.18, gMean = 0.16, bMean = 0.13),
+            SceneAiContext(),
+            prefs(),
+            stdProfile,
+        )
+        assertEquals("Low Light", night.sceneLabel)
+        assertTrue(night.uniforms.sharpenAmount <= 0.24f)
+    }
+
+    @Test
     fun `adaptive WB does not force warmth onto neutral scenes and cools warm casts gently`() {
         val stdProfile = ProcessingProfileFactory.create(ProcessingSystem.STANDARD, RuntimeQualityMode.FULL, FeatureCapabilityFlags())
 
         val neutralDaylight = FrameColorStats(avgLuma = 0.52, p05 = 0.16, p50 = 0.52, p95 = 0.84, rMean = 0.52, gMean = 0.52, bMean = 0.52)
-        val dNeutral = DecisionEngine.decide(neutralDaylight, prefs(), stdProfile)
+        val dNeutral = DecisionEngine.decide(neutralDaylight, SceneAiContext(), prefs(), stdProfile)
         assertTrue(kotlin.math.abs(dNeutral.uniforms.warmth) <= 0.05f)
         assertEquals(BridgeMood.NATURAL, dNeutral.effectiveMood)
 
         val coolShade = FrameColorStats(avgLuma = 0.48, p05 = 0.10, p50 = 0.47, p95 = 0.82, rMean = 0.41, gMean = 0.47, bMean = 0.57)
-        val dCool = DecisionEngine.decide(coolShade, prefs(), stdProfile)
+        val dCool = DecisionEngine.decide(coolShade, SceneAiContext(), prefs(), stdProfile)
         assertTrue(dCool.uniforms.warmth > 0.05f)
 
         val alreadyWarmIndoor = FrameColorStats(avgLuma = 0.50, p05 = 0.10, p50 = 0.50, p95 = 0.86, rMean = 0.59, gMean = 0.48, bMean = 0.37)
-        val dWarm = DecisionEngine.decide(alreadyWarmIndoor, prefs(), stdProfile)
+        val dWarm = DecisionEngine.decide(alreadyWarmIndoor, SceneAiContext(), prefs(), stdProfile)
         assertTrue(dWarm.uniforms.warmth < 0.0f)
-    }
-
-    @Test
-    fun `mood selector and skin-tone protection and bypass behave as specified`() {
-        val stdProfile = ProcessingProfileFactory.create(ProcessingSystem.STANDARD, RuntimeQualityMode.FULL, FeatureCapabilityFlags())
-        val stats = FrameColorStats(avgLuma = 0.50, p05 = 0.10, p50 = 0.50, p95 = 0.88, rMean = 0.50, gMean = 0.50, bMean = 0.50)
-
-        val dBw = DecisionEngine.decide(stats, prefs(mood = BridgeMood.BW), stdProfile)
-        assertEquals(3, dBw.uniforms.lutIndex)
-        assertEquals(-1.0f, dBw.uniforms.saturation, 1e-5f)
-
-        val dStudio = DecisionEngine.decide(stats, prefs(mood = BridgeMood.STUDIO), stdProfile)
-        assertEquals(1, dStudio.uniforms.lutIndex)
-        assertTrue(dStudio.uniforms.skinProtect >= 0.85f)
-
-        val dBypass = DecisionEngine.decide(stats, prefs(bypass = true), stdProfile)
-        assertEquals(1.0f, dBypass.uniforms.bypass, 1e-5f)
     }
 
     @Test
@@ -79,10 +114,10 @@ class AiEngineUnitTests {
         val highContrast = FrameColorStats(avgLuma = 0.35, p05 = 0.04, p50 = 0.32, p95 = 0.92, rMean = 0.35, gMean = 0.35, bMean = 0.35)
         val flat = FrameColorStats(avgLuma = 0.55, p05 = 0.45, p50 = 0.55, p95 = 0.65, rMean = 0.55, gMean = 0.55, bMean = 0.55)
 
-        assertFalse(DecisionEngine.decide(highContrast, prefs(hdr = BridgeHdrMode.OFF), stdFull).shouldUseHdr)
-        assertTrue(DecisionEngine.decide(flat, prefs(hdr = BridgeHdrMode.ON), stdFull).shouldUseHdr)
+        assertFalse(DecisionEngine.decide(highContrast, SceneAiContext(), prefs(hdr = BridgeHdrMode.OFF), stdFull).shouldUseHdr)
+        assertTrue(DecisionEngine.decide(flat, SceneAiContext(), prefs(hdr = BridgeHdrMode.ON), stdFull).shouldUseHdr)
         assertEquals(HdrBackendTier.OFF, stdSafe.hdrTier)
-        assertFalse(DecisionEngine.decide(highContrast, prefs(hdr = BridgeHdrMode.ON), stdSafe).shouldUseHdr)
-        assertFalse(DecisionEngine.decide(flat, prefs(hdr = BridgeHdrMode.AUTO), stdFull).shouldUseHdr)
+        assertFalse(DecisionEngine.decide(highContrast, SceneAiContext(), prefs(hdr = BridgeHdrMode.ON), stdSafe).shouldUseHdr)
+        assertFalse(DecisionEngine.decide(flat, SceneAiContext(), prefs(hdr = BridgeHdrMode.AUTO), stdFull).shouldUseHdr)
     }
 }

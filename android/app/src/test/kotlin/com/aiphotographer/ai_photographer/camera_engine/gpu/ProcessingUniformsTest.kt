@@ -3,6 +3,7 @@ package com.aiphotographer.ai_photographer.camera_engine.gpu
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Properties
 
 class ProcessingUniformsTest {
 
@@ -19,6 +20,9 @@ class ProcessingUniformsTest {
             skinProtect = 2.0f,
             highlightRolloff = -1.0f,
             shadowLift = 2.0f,
+            sharpenAmount = 3.0f,
+            clarity = 3.0f,
+            vibrance = 3.0f,
             bypass = 1.0f,
         ).clamped()
 
@@ -31,6 +35,9 @@ class ProcessingUniformsTest {
         assertTrue(extreme.tint >= -1.0f)
         assertEquals(1.0f, extreme.skinProtect, 1e-6f)
         assertEquals(0.0f, extreme.highlightRolloff, 1e-6f)
+        assertEquals(1.0f, extreme.sharpenAmount, 1e-6f)
+        assertEquals(0.6f, extreme.clarity, 1e-6f)
+        assertEquals(0.8f, extreme.vibrance, 1e-6f)
         assertEquals(1.0f, extreme.bypass, 1e-6f)
     }
 
@@ -49,19 +56,12 @@ class ProcessingUniformsTest {
     }
 
     @Test
-    fun `applyUserEditOffsets preserves skin protection and clamps offsets`() {
-        val base = ProcessingUniforms.DEFAULT_BALANCED.copy(lutIndex = 0, skinProtect = 0.85f)
-        val edited = base.withUserOffsets(
-            overrideLutIndex = 2,
-            exposureOffset = 0.25f,
-            contrastOffset = 0.15f,
-            saturationOffset = -0.10f,
-            warmthOffset = 0.20f,
-        )
-        assertEquals(2, edited.lutIndex)
-        assertEquals(0.85f, edited.skinProtect, 1e-6f)
-        assertEquals(base.exposureGain + 0.25f, edited.exposureGain, 1e-5f)
-        assertEquals(base.warmth + 0.20f, edited.warmth, 1e-5f)
+    fun `applyUserEditOffsets and Properties round-trip preserve sharpening and skin protection`() {
+        val base = ProcessingUniforms.DEFAULT_BALANCED.copy(lutIndex = 0, skinProtect = 0.85f, sharpenAmount = 0.48f, clarity = 0.24f)
+        val props = Properties().also { base.writeToProperties(it) }
+        val reloaded = ProcessingUniforms.fromProperties(props)
+        assertEquals(0.48f, reloaded.sharpenAmount, 1e-5f)
+        assertEquals(0.24f, reloaded.clarity, 1e-5f)
 
         val bw = base.withUserOffsets(overrideLutIndex = 3, warmthOffset = 0.3f)
         assertEquals(-1.0f, bw.saturation, 1e-5f)

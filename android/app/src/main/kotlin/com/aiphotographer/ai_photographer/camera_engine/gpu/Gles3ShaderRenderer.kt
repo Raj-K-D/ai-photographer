@@ -46,6 +46,8 @@ class Gles3ShaderRenderer(
     private var oesTexId = 0
     private var cameraSurfaceTexture: SurfaceTexture? = null
     private var cameraInputSurface: Surface? = null
+    private var sourceWidth = 1440
+    private var sourceHeight = 1080
     private val stMatrix = FloatArray(16)
 
     private val uniformLock = Any()
@@ -95,6 +97,8 @@ class Gles3ShaderRenderer(
         var result: Surface? = null
         runSync {
             destroyCameraInput()
+            sourceWidth = width.coerceAtLeast(1)
+            sourceHeight = height.coerceAtLeast(1)
             makeCurrent(dummySurface)
             val ids = IntArray(1)
             GLES30.glGenTextures(1, ids, 0)
@@ -177,6 +181,8 @@ class Gles3ShaderRenderer(
             texMatrix = stMatrix,
             uniforms = effectiveUniforms,
             preferredLutDimension = profile.lutDimension,
+            sourceWidth = sourceWidth,
+            sourceHeight = sourceHeight,
         )
 
         EGL14.eglSwapBuffers(eglDisplay, outputSurface)

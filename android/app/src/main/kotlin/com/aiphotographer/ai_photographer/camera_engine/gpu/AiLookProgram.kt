@@ -24,6 +24,7 @@ class AiLookProgram private constructor(
 
     private val texLoc = GLES30.glGetUniformLocation(programId, "uTex")
     private val texMatrixLoc = GLES30.glGetUniformLocation(programId, "uTexMatrix")
+    private val texelSizeLoc = GLES30.glGetUniformLocation(programId, "uTexelSize")
     private val lutTexLoc = GLES30.glGetUniformLocation(programId, "uLutTex")
     private val lutSizeLoc = GLES30.glGetUniformLocation(programId, "uLutSize")
     private val lutStrengthLoc = GLES30.glGetUniformLocation(programId, "uLutStrength")
@@ -35,6 +36,9 @@ class AiLookProgram private constructor(
     private val skinProtectLoc = GLES30.glGetUniformLocation(programId, "uSkinProtect")
     private val highlightLoc = GLES30.glGetUniformLocation(programId, "uHighlightRolloff")
     private val shadowLoc = GLES30.glGetUniformLocation(programId, "uShadowLift")
+    private val sharpenLoc = GLES30.glGetUniformLocation(programId, "uSharpenAmount")
+    private val clarityLoc = GLES30.glGetUniformLocation(programId, "uClarity")
+    private val vibranceLoc = GLES30.glGetUniformLocation(programId, "uVibrance")
     private val ditherLoc = GLES30.glGetUniformLocation(programId, "uDitherStrength")
     private val bypassLoc = GLES30.glGetUniformLocation(programId, "uBypass")
 
@@ -50,6 +54,8 @@ class AiLookProgram private constructor(
         texMatrix: FloatArray,
         uniforms: ProcessingUniforms,
         preferredLutDimension: Int,
+        sourceWidth: Int = 1440,
+        sourceHeight: Int = 1080,
         ditherStrength: Float = 0.0f,
     ) {
         val u = uniforms.clamped()
@@ -60,6 +66,7 @@ class AiLookProgram private constructor(
         GLES30.glBindTexture(textureTarget, textureId)
         GLES30.glUniform1i(texLoc, 0)
         GLES30.glUniformMatrix4fv(texMatrixLoc, 1, false, texMatrix, 0)
+        GLES30.glUniform2f(texelSizeLoc, 1f / sourceWidth.coerceAtLeast(1), 1f / sourceHeight.coerceAtLeast(1))
 
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, lutTex)
@@ -75,6 +82,9 @@ class AiLookProgram private constructor(
         GLES30.glUniform1f(skinProtectLoc, u.skinProtect)
         GLES30.glUniform1f(highlightLoc, u.highlightRolloff)
         GLES30.glUniform1f(shadowLoc, u.shadowLift)
+        GLES30.glUniform1f(sharpenLoc, u.sharpenAmount)
+        GLES30.glUniform1f(clarityLoc, u.clarity)
+        GLES30.glUniform1f(vibranceLoc, u.vibrance)
         GLES30.glUniform1f(ditherLoc, ditherStrength)
         GLES30.glUniform1f(bypassLoc, u.bypass)
 
