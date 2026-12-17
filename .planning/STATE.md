@@ -1,14 +1,15 @@
 # Project State
 
-- **Current Phase:** Phase 1 Complete & Verified on Galaxy M31 — Awaiting Visual/User Approval for Phase A
+- **Current Phase:** Phase A (Semantic Color Intelligence) Complete & Verified on Galaxy M31 — Awaiting Visual Approval Before Phase B
 - **Stack:** Flutter 3.29.3 (Riverpod, go_router, permission_handler, shared_preferences, path_provider, Pigeon) + Android Kotlin (CameraX 1.4.2, GLES 3.0, ExifInterface)
-- **Connected Verification Device:** Samsung Galaxy M31 (`SM_M315F`, `RZ8NA1D510A`, Android 12 / SDK 31, `arm64-v8a`)
+- **Verification Device:** Samsung Galaxy M31 (`SM_M315F`, `RZ8NA1D510A`, Android 12 / SDK 31, `arm64-v8a`)
 
-## Galaxy M31 Measured Baseline (2026-12-16)
-- **CPU:** 8 cores, 64-bit (`arm64-v8a`)
-- **Memory:** `5572 MB` total RAM (`1552–2211 MB` available during camera session)
-- **GPU / GLES:** OpenGL ES `3.2`, `GL_MAX_TEXTURE_SIZE = 16383`, `RGBA16F` FBO verified (`true`), GPU pass-through frame time `2.38–5.01 ms`
-- **Camera2 / CameraX:** `BACK` & `FRONT` both `LIMITED`, `RAW = false`, `ZSL = false`, concurrent `ImageAnalysis` `true`
-- **Tier Classification:** `STANDARD` (`score = 60` rear / `52` front, reasons: `total=5572MB < 5600MB`, `raw=false,zsl=false`, `score<70`)
-- **Runtime Adaptation:** Rear indoor low-light (`14.9–21.0 FPS`, `aiMs = 0.71–1.57 ms`) adapted `FULL -> CONSERVATIVE`; Front (`25.0 FPS`, `aiMs = 0.35 ms`) ran `FULL`
-- **Capture & Original Store:** Verified `IMG_1797440617098_orig.jpg` (`5,915,048 B`) preserved untouched alongside `IMG_1797440617098.jpg` (`5,915,142 B`)
+## Phase A Galaxy M31 Verification (2026-12-17)
+- `LUT32_BENCHMARK passed=true` on Mali GLES `3.2`; tier stayed `STANDARD` (`score=60`, `17³` LUT baseline, `RGBA8`, `STANDARD_BRACKET` HDR)
+- Live preview: `STANDARD · FULL · 30 FPS` (`28.6–31.2 FPS`, `gpuMs = 2.13–5.93 ms`, `aiMs = 0.28–2.11 ms`, `thermal = NOMINAL`)
+- Color & WB parity (`4624×3468`, EXIF orientation `6`):
+  - Untouched original: `IMG_1797495956000_orig.jpg` (`4,168,745 B`), mean RGB `[0.5165, 0.3854, 0.3236]`
+  - Processed `NATURAL` (`warmth=-0.0889`, `tint=+0.0254`): `IMG_1797495956000.jpg` (`4,349,809 B`), mean RGB `[0.5201, 0.3958, 0.3402]`
+- Non-destructive post-capture `B&W` edit (`IMG_1797496259799`):
+  - Original untouched (`2,600,527 B`, mean RGB `[0.6327, 0.4212, 0.3111]`)
+  - Reprocessed `B&W` (`2,709,792 B`, mean RGB `[0.4739, 0.4739, 0.4739]`, std `[0.1744, 0.1744, 0.1744]`)

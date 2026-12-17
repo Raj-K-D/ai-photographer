@@ -76,6 +76,15 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                   ),
                   const Spacer(),
                   TextButton(
+                    onPressed: ctrl.toggleRawPreviewBypass,
+                    child: Text(
+                      s.prefs.rawPreviewBypass ? 'RAW' : 'AI',
+                      style: TextStyle(
+                        color: s.prefs.rawPreviewBypass ? Colors.white70 : Colors.lightGreenAccent,
+                      ),
+                    ),
+                  ),
+                  TextButton(
                     onPressed: () => ctrl.setHdrMode(_nextHdr(s.prefs.hdrMode)),
                     child: Text(_hdrLabel(s.prefs.hdrMode), style: const TextStyle(color: Colors.amber)),
                   ),

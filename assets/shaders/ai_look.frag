@@ -111,8 +111,8 @@ void main() {
         rgb = clamp(rgb * (targetY / max(y, 1e-4)), 0.0, 1.0);
     }
 
-    // 4. Semantic saturation (skin-protected)
-    float satBoost = uSaturation * mix(1.0, 0.30, skinMask);
+    // 4. Semantic saturation (skin-protected against over-saturation; full desaturation in B&W)
+    float satBoost = (uSaturation < 0.0) ? uSaturation : (uSaturation * mix(1.0, 0.30, skinMask));
     float yAfter = luma709(rgb);
     rgb = clamp(mix(vec3(yAfter), rgb, 1.0 + satBoost), 0.0, 1.0);
 

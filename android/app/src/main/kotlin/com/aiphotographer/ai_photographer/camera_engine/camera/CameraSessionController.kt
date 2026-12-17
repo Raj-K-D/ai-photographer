@@ -22,6 +22,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.aiphotographer.ai_photographer.camera_engine.ai.AiBrainCoordinator
+import com.aiphotographer.ai_photographer.camera_engine.ai.DecisionEngine
 import com.aiphotographer.ai_photographer.camera_engine.bridge.BridgeCameraLifecycleState
 import com.aiphotographer.ai_photographer.camera_engine.bridge.BridgeHdrMode
 import com.aiphotographer.ai_photographer.camera_engine.bridge.BridgeLensDirection
@@ -31,6 +32,7 @@ import com.aiphotographer.ai_photographer.camera_engine.bridge.CameraCapabilitie
 import com.aiphotographer.ai_photographer.camera_engine.bridge.CameraErrorDto
 import com.aiphotographer.ai_photographer.camera_engine.bridge.CameraHostApi
 import com.aiphotographer.ai_photographer.camera_engine.bridge.CameraTelemetryApi
+import com.aiphotographer.ai_photographer.camera_engine.bridge.CaptureEditDto
 import com.aiphotographer.ai_photographer.camera_engine.bridge.CaptureResultDto
 import com.aiphotographer.ai_photographer.camera_engine.bridge.LookPreferencesDto
 import com.aiphotographer.ai_photographer.camera_engine.capability.DeviceCapabilityManager
@@ -45,6 +47,7 @@ import com.aiphotographer.ai_photographer.camera_engine.capability.RuntimeQualit
 import com.aiphotographer.ai_photographer.camera_engine.capability.RuntimeTelemetrySample
 import com.aiphotographer.ai_photographer.camera_engine.gpu.Gles3ShaderRenderer
 import com.aiphotographer.ai_photographer.camera_engine.gpu.OffscreenCaptureProcessor
+import com.aiphotographer.ai_photographer.camera_engine.gpu.ProcessingUniforms
 import com.aiphotographer.ai_photographer.camera_engine.storage.PrivateOriginalStore
 import io.flutter.view.TextureRegistry
 import java.io.File
@@ -98,6 +101,12 @@ class CameraSessionController(
         rawPreviewBypass = false,
     )
 
+    @Volatile
+    private var latestUniforms: ProcessingUniforms = ProcessingUniforms.DEFAULT_BALANCED
+
+    @Volatile
+    private var latestEffectiveMood: BridgeMood = BridgeMood.NATURAL
+
     private var currentZoom = 1.0
     private var thermalListenerRegistered = false
     private val thermalListener: Any? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -118,7 +127,7 @@ class CameraSessionController(
                     val entry = textureRegistry.createSurfaceTexture()
                     entry.surfaceTexture().setDefaultBufferSize(w, h)
                     val surf = Surface(entry.surfaceTexture())
-                    val renderer = Gles3ShaderRenderer { cadenceTracker.onPreviewFrame() }
+                    val renderer = Gles3ShaderRenderer(activity) { cadenceTracker.onPreviewFrame() }
                     renderer.attachOutputSurface(surf, w, h)
                     textureEntry = entry
                     outputSurface = surf
@@ -171,6 +180,8 @@ class CameraSessionController(
         }
         emitLifecycle(BridgeCameraLifecycleState.CAPTURING)
         val snapshotProfile = activeProfile
+        val capturedUniforms = latestUniforms.copy(bypass = if (lookPrefs.rawPreviewBypass) 1.0f else 0.0f)
+        val capturedMood = latestEffectiveMood
         val photoId = "IMG_${System.currentTimeMillis()}"
         val tempFile = File(activity.cacheDir, "$photoId.jpg")
         val opts = ImageCapture.OutputFileOptions.Builder(tempFile).build()
@@ -181,20 +192,25 @@ class CameraSessionController(
                 override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
                     runCatching {
                         val processed = OffscreenCaptureProcessor.processCapture(
+                            context = activity,
                             store = originalStore,
                             tempCaptureFile = tempFile,
                             photoId = photoId,
+                            uniforms = capturedUniforms,
+                            mood = capturedMood,
                             profile = snapshotProfile,
                         )
                         tempFile.delete()
                         val hdrUsed = snapshotProfile.hdrTier != HdrBackendTier.OFF &&
                             lookPrefs.hdrMode == BridgeHdrMode.ON
                         CaptureResultDto(
+                            photoId = processed.photoId,
                             processedPath = processed.processedPath,
                             originalPath = processed.originalPath,
                             width = processed.width.toLong(),
                             height = processed.height.toLong(),
                             hdrUsed = hdrUsed,
+                            moodApplied = capturedMood,
                             systemUsed = snapshotProfile.system.toBridge(),
                             qualityModeUsed = snapshotProfile.qualityMode.toBridge(),
                         )
@@ -255,8 +271,54 @@ class CameraSessionController(
         mainHandler.post { cam.cameraControl.startFocusAndMetering(action) }
     }
 
+    override fun reprocessPhoto(edit: CaptureEditDto, callback: (Result<CaptureResultDto>) -> Unit) {
+        val snapshotProfile = activeProfile
+        ioExecutor.execute {
+            runCatching {
+                val meta = originalStore.loadMetadata(edit.photoId)
+                val baseUniforms = meta?.baseUniforms ?: ProcessingUniforms.DEFAULT_BALANCED
+                val overrideLut = if (edit.mood == BridgeMood.AUTO) null else DecisionEngine.lutIndexForMood(edit.mood)
+                val edited = baseUniforms.withUserOffsets(
+                    overrideLutIndex = overrideLut,
+                    exposureOffset = edit.exposureOffset.toFloat(),
+                    contrastOffset = edit.contrastOffset.toFloat(),
+                    saturationOffset = edit.saturationOffset.toFloat(),
+                    warmthOffset = edit.warmthOffset.toFloat(),
+                )
+                val res = OffscreenCaptureProcessor.reprocessFromOriginal(
+                    context = activity,
+                    store = originalStore,
+                    photoId = edit.photoId,
+                    editedUniforms = edited,
+                    profile = snapshotProfile,
+                )
+                CaptureResultDto(
+                    photoId = res.photoId,
+                    processedPath = res.processedPath,
+                    originalPath = res.originalPath,
+                    width = res.width.toLong(),
+                    height = res.height.toLong(),
+                    hdrUsed = false,
+                    moodApplied = edit.mood,
+                    systemUsed = snapshotProfile.system.toBridge(),
+                    qualityModeUsed = snapshotProfile.qualityMode.toBridge(),
+                )
+            }.onSuccess { dto ->
+                mainHandler.post { callback(Result.success(dto)) }
+            }.onFailure { err ->
+                mainHandler.post { callback(Result.failure(err)) }
+            }
+        }
+    }
+
     override fun setLookPreferences(prefs: LookPreferencesDto) {
         lookPrefs = prefs
+        val updated = latestUniforms.copy(
+            lutIndex = if (prefs.mood == BridgeMood.AUTO) latestUniforms.lutIndex else DecisionEngine.lutIndexForMood(prefs.mood),
+            bypass = if (prefs.rawPreviewBypass) 1.0f else 0.0f,
+        )
+        latestUniforms = updated
+        shaderRenderer?.setTargetUniforms(updated)
     }
 
     override fun disposeCamera(callback: (Result<Unit>) -> Unit) {
@@ -312,6 +374,9 @@ class CameraSessionController(
                 }
                 val t0 = System.nanoTime()
                 val decision = aiCoordinator.processFrame(image, lookPrefs, nowMs)
+                latestUniforms = decision.uniforms
+                latestEffectiveMood = decision.effectiveMood
+                renderer.setTargetUniforms(decision.uniforms)
                 val aiMs = (System.nanoTime() - t0) / 1_000_000.0
                 val gpuMs = renderer.latestGpuFrameTimeMs()
                 val mem = DeviceCapabilityManager.readMemoryCapabilities(activity)
@@ -497,6 +562,7 @@ class CameraSessionController(
     private fun applyProfile(profile: ProcessingProfile) {
         activeProfile = profile
         aiCoordinator.updateProcessingProfile(profile)
+        shaderRenderer?.updateProcessingProfile(profile)
         cadenceTracker.updateMaxTargetFps(profile.aiCadence.targetAnalysisFps)
     }
 

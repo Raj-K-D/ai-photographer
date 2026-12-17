@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:ai_photographer/core/bridge/camera_bridge.g.dart';
+import 'package:flutter/painting.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 final cameraHostApiProvider = Provider<CameraHostApi>((_) => CameraHostApi());
@@ -150,6 +153,22 @@ class CameraController extends StateNotifier<CameraState>
     final next = state.prefs.copyWith(hdrMode: mode);
     state = state.copyWith(prefs: next);
     await _host.setLookPreferences(next.toDto());
+  }
+
+  Future<void> toggleRawPreviewBypass() async {
+    final next = state.prefs.copyWith(rawPreviewBypass: !state.prefs.rawPreviewBypass);
+    state = state.copyWith(prefs: next);
+    await _host.setLookPreferences(next.toDto());
+  }
+
+  Future<void> reprocessPhoto(CaptureEditDto edit) async {
+    final updated = await _host.reprocessPhoto(edit);
+    PaintingBinding.instance.imageCache.evict(FileImage(File(updated.processedPath)));
+    final nextCaptures = [
+      for (final c in state.captures)
+        if (c.photoId == updated.photoId) updated else c,
+    ];
+    state = state.copyWith(captures: nextCaptures);
   }
 
   Future<void> setFocusPoint(double nx, double ny) => _host.setFocusPoint(nx, ny);

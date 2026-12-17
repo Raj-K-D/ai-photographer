@@ -59,6 +59,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('STANDARD · FULL'), findsOneWidget);
+    expect(find.text('AI'), findsOneWidget);
     expect(find.text('Auto'), findsWidgets);
     expect(find.text('Natural'), findsOneWidget);
     expect(find.text('Studio'), findsOneWidget);
