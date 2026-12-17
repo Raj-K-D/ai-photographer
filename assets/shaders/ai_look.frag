@@ -77,7 +77,7 @@ void main() {
     vec2 ts = max(uTexelSize, vec2(1.0 / 4096.0));
     float minTs = min(ts.x, ts.y);
     if (uSharpenAmount > 0.01) {
-        vec2 fine = ts * max(1.0, 0.00042 / minTs);
+        vec2 fine = ts * max(1.0, 0.00045 / minTs);
         float yC = luma709(rgb);
         float yN = (
             luma709(texture(uTex, clamp(vTex + vec2( fine.x, 0.0), 0.0, 1.0)).rgb) +
@@ -86,13 +86,13 @@ void main() {
             luma709(texture(uTex, clamp(vTex + vec2(0.0, -fine.y), 0.0, 1.0)).rgb)
         ) * 0.25;
         float detail = yC - yN;
-        float coring = smoothstep(0.011, 0.032, abs(detail));
-        float gain = uSharpenAmount * 0.72 * mix(1.0, 0.48, skinMask) * coring;
-        rgb = clamp(rgb + vec3(clamp(detail * gain, -0.14, 0.14)), 0.0, 1.0);
+        float coring = smoothstep(0.007, 0.022, abs(detail));
+        float gain = uSharpenAmount * 0.95 * mix(1.0, 0.50, skinMask) * coring;
+        rgb = clamp(rgb + vec3(clamp(detail * gain, -0.16, 0.16)), 0.0, 1.0);
     }
 
     if (uClarity > 0.01) {
-        vec2 wide = ts * max(3.0, 0.0036 / minTs);
+        vec2 wide = ts * max(3.0, 0.0032 / minTs);
         float yC = luma709(rgb);
         float yW = (
             luma709(texture(uTex, clamp(vTex + vec2( wide.x,  wide.y), 0.0, 1.0)).rgb) +
@@ -101,9 +101,9 @@ void main() {
             luma709(texture(uTex, clamp(vTex + vec2(-wide.x, -wide.y), 0.0, 1.0)).rgb)
         ) * 0.25;
         float midDetail = yC - yW;
-        float midCoring = smoothstep(0.015, 0.045, abs(midDetail));
-        float cGain = uClarity * 0.55 * mix(1.0, 0.50, skinMask) * midCoring;
-        rgb = clamp(rgb + vec3(clamp(midDetail * cGain, -0.10, 0.10)), 0.0, 1.0);
+        float midCoring = smoothstep(0.006, 0.024, abs(midDetail));
+        float cGain = uClarity * 0.68 * mix(1.0, 0.52, skinMask) * midCoring;
+        rgb = clamp(rgb + vec3(clamp(midDetail * cGain, -0.12, 0.12)), 0.0, 1.0);
     }
 
     // 2. Scene-appropriate exposure, shadow lift & highlight-safe shoulder rolloff

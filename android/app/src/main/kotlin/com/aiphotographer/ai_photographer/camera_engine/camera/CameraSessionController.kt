@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
+import android.util.Size
 import android.view.Display
 import android.view.Surface
 import androidx.annotation.OptIn
@@ -29,6 +30,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.extensions.ExtensionMode
 import androidx.camera.extensions.ExtensionsManager
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -123,6 +125,10 @@ class CameraSessionController(
     @Volatile
     private var latestAfState: Int = CaptureResult.CONTROL_AF_STATE_INACTIVE
 
+    @Volatile
+    private var latestFocusDist: Float = -1.0f
+
+    private var previewStreamSize: Size = Size(0, 0)
     private var lastUserFocusAtMs: Long = 0L
     private var lastFaceMeterAtMs: Long = 0L
     private var lastFaceCenter: Pair<Float, Float>? = null
@@ -214,9 +220,11 @@ class CameraSessionController(
         // Wait briefly for AF convergence when moving from near to >2m subjects.
         var fired = false
         val target = aiCoordinator.lastPrimaryFaceCenter ?: (0.5f to 0.5f)
-        val pt = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f).createPoint(target.first, target.second)
+        val boxSize = if (aiCoordinator.lastPrimaryFaceCenter != null) 0.08f else 0.14f
+        val pt = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f)
+            .createPoint(target.first, target.second, boxSize)
         val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF)
-            .setAutoCancelDuration(2, TimeUnit.SECONDS)
+            .setAutoCancelDuration(3, TimeUnit.SECONDS)
             .build()
         val afFuture = cam.cameraControl.startFocusAndMetering(action)
         val timeoutRunnable = Runnable {
@@ -225,7 +233,7 @@ class CameraSessionController(
                 executeTakePicture(capture, snapshotProfile, capturedUniforms, capturedMood, callback)
             }
         }
-        mainHandler.postDelayed(timeoutRunnable, 450L)
+        mainHandler.postDelayed(timeoutRunnable, 900L)
         afFuture.addListener({
             mainHandler.removeCallbacks(timeoutRunnable)
             if (!fired) {
@@ -415,12 +423,20 @@ class CameraSessionController(
         val owner = activity as LifecycleOwner
         val selector = if (lens == BridgeLensDirection.FRONT) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
         val renderer = requireNotNull(shaderRenderer) { "Renderer not initialized" }
-        val ratio43 = ResolutionSelector.Builder()
+        val previewSelector = ResolutionSelector.Builder()
             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(ResolutionStrategy(Size(1440, 1080), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+            .build()
+        val captureSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+            .setResolutionStrategy(ResolutionStrategy(Size(4624, 3468), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER))
             .build()
 
-        val previewBuilder = Preview.Builder().setResolutionSelector(ratio43)
-        Camera2Interop.Extender(previewBuilder).setSessionCaptureCallback(
+        val previewBuilder = Preview.Builder().setResolutionSelector(previewSelector)
+        val previewExt = Camera2Interop.Extender(previewBuilder)
+        previewExt.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+        previewExt.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
+        previewExt.setSessionCaptureCallback(
             object : CameraCaptureSession.CaptureCallback() {
                 override fun onCaptureCompleted(
                     session: CameraCaptureSession,
@@ -428,28 +444,35 @@ class CameraSessionController(
                     result: TotalCaptureResult,
                 ) {
                     result.get(CaptureResult.CONTROL_AF_STATE)?.let { latestAfState = it }
+                    result.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { latestFocusDist = it }
                 }
             },
         )
         val preview = previewBuilder.build().apply {
             setSurfaceProvider { req ->
                 val res = req.resolution
+                previewStreamSize = res
                 val inputSurf = renderer.createCameraInputSurface(res.width, res.height)
                 req.provideSurface(inputSurf, ContextCompat.getMainExecutor(activity)) {}
             }
         }
 
         val captureBuilder = ImageCapture.Builder()
-            .setResolutionSelector(ratio43)
-            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+            .setResolutionSelector(captureSelector)
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
         val captureExt = Camera2Interop.Extender(captureBuilder)
         captureExt.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-        captureExt.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_FAST)
+        captureExt.setCaptureRequestOption(CaptureRequest.EDGE_MODE, CaptureRequest.EDGE_MODE_HIGH_QUALITY)
         captureExt.setCaptureRequestOption(CaptureRequest.NOISE_REDUCTION_MODE, CaptureRequest.NOISE_REDUCTION_MODE_FAST)
         val capture = captureBuilder.build()
 
         val analysis = ImageAnalysis.Builder()
-            .setResolutionSelector(ratio43)
+            .setResolutionSelector(
+                ResolutionSelector.Builder()
+                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                    .setResolutionStrategy(ResolutionStrategy(Size(960, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER))
+                    .build(),
+            )
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .build()
@@ -529,7 +552,8 @@ class CameraSessionController(
                     Log.i(
                         TAG,
                         "METRICS previewFps=${"%.1f".format(metrics.previewFps)} analysisFps=${"%.1f".format(metrics.analysisFps)} " +
-                            "targetFps=${metrics.targetAnalysisFps} aiMs=${"%.2f".format(aiMs)} gpuMs=${"%.2f".format(gpuMs)} " +
+                            "previewRes=${previewStreamSize.width}x${previewStreamSize.height} afState=$latestAfState focusDist=${"%.2f".format(latestFocusDist)} " +
+                            "aiMs=${"%.2f".format(aiMs)} gpuMs=${"%.2f".format(gpuMs)} " +
                             "mode=${activeProfile.qualityMode.name} thermal=${currentThermalTier.name} dropped=${metrics.framesDropped}",
                     )
                     mainHandler.post { telemetryApi.onPipelineMetrics(metrics) {} }
@@ -665,8 +689,10 @@ class CameraSessionController(
         val display = currentDisplay() ?: return
         lastFaceMeterAtMs = nowMs
         lastFaceCenter = face
-        val pt = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f).createPoint(face.first, face.second)
-        val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AE or FocusMeteringAction.FLAG_AF)
+        // Face-priority AE only — never pass FLAG_AF here so continuous autofocus is undisturbed.
+        val pt = DisplayOrientedMeteringPointFactory(display, cam.cameraInfo, 1f, 1f)
+            .createPoint(face.first, face.second, 0.08f)
+        val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AE)
             .setAutoCancelDuration(4, TimeUnit.SECONDS)
             .build()
         mainHandler.post { cam.cameraControl.startFocusAndMetering(action) }

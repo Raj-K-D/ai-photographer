@@ -60,23 +60,35 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
               child: Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.white12,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Text(
-                      '$sysText · $modeText · $fpsText',
-                      style: const TextStyle(color: Colors.white, fontSize: 12),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: Colors.white12,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Text(
+                          '$sysText · $modeText · $fpsText',
+                          overflow: TextOverflow.ellipsis,
+                          maxLines: 1,
+                          style: const TextStyle(color: Colors.white, fontSize: 11.5),
+                        ),
+                      ),
                     ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 6),
                   TextButton(
                     onPressed: ctrl.toggleRawPreviewBypass,
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     child: Text(
                       s.prefs.rawPreviewBypass ? 'RAW' : 'AI',
                       style: TextStyle(
@@ -86,6 +98,11 @@ class _CameraScreenState extends ConsumerState<CameraScreen> {
                   ),
                   TextButton(
                     onPressed: () => ctrl.setHdrMode(_nextHdr(s.prefs.hdrMode)),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
                     child: Text(_hdrLabel(s.prefs.hdrMode), style: const TextStyle(color: Colors.amber)),
                   ),
                 ],

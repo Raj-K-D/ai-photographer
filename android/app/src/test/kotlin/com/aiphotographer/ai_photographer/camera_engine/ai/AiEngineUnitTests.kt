@@ -120,4 +120,40 @@ class AiEngineUnitTests {
         assertFalse(DecisionEngine.decide(highContrast, SceneAiContext(), prefs(hdr = BridgeHdrMode.ON), stdSafe).shouldUseHdr)
         assertFalse(DecisionEngine.decide(flat, SceneAiContext(), prefs(hdr = BridgeHdrMode.AUTO), stdFull).shouldUseHdr)
     }
+
+    @Test
+    fun `detects over 2m tiny distant faces and smart scene moods for food and outdoor`() {
+        val stdFull = ProcessingProfileFactory.create(ProcessingSystem.STANDARD, RuntimeQualityMode.FULL, FeatureCapabilityFlags())
+        val baseStats = FrameColorStats(avgLuma = 0.48, p05 = 0.18, p50 = 0.48, p95 = 0.72, rMean = 0.48, gMean = 0.48, bMean = 0.48)
+
+        // ~4% x 4.5% face at >2.5m (area = 0.0018) triggers isDistantPortrait + Studio + extra sharpen
+        val farPerson = DecisionEngine.decide(
+            baseStats,
+            SceneAiContext(faceCount = 1, faceSizeNorm = 0.0018f, faceLuma = 0.45, bgLuma = 0.50),
+            prefs(),
+            stdFull,
+        )
+        assertEquals("Portrait", farPerson.sceneLabel)
+        assertEquals(BridgeMood.STUDIO, farPerson.effectiveMood)
+        assertTrue(farPerson.uniforms.sharpenAmount >= 0.52f)
+        assertTrue(farPerson.uniforms.clarity >= 0.28f)
+
+        val food = DecisionEngine.decide(
+            baseStats,
+            SceneAiContext(sceneTags = setOf("Dish", "Coffee")),
+            prefs(),
+            stdFull,
+        )
+        assertEquals("Food", food.sceneLabel)
+        assertEquals(BridgeMood.COZY, food.effectiveMood)
+
+        val outdoor = DecisionEngine.decide(
+            baseStats,
+            SceneAiContext(sceneTags = setOf("Outdoor", "Mountain")),
+            prefs(),
+            stdFull,
+        )
+        assertEquals("Nature / Sky", outdoor.sceneLabel)
+        assertEquals(BridgeMood.NATURAL, outdoor.effectiveMood)
+    }
 }

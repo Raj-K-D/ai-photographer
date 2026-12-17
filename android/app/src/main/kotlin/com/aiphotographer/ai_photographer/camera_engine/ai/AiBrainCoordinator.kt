@@ -37,6 +37,9 @@ class AiBrainCoordinator {
     private var latestFacesNorm: List<RectFNorm> = emptyList()
 
     @Volatile
+    private var latestFaceLuma: Double? = null
+
+    @Volatile
     private var latestTags: Set<String> = emptySet()
 
     private val mlBusy = AtomicBoolean(false)
@@ -48,7 +51,7 @@ class AiBrainCoordinator {
         FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-                .setMinFaceSize(0.05f)
+                .setMinFaceSize(0.02f)
                 .build(),
         )
     }
@@ -82,7 +85,7 @@ class AiBrainCoordinator {
         }
         lastAnalyzedAtMs = nowMs
         val stats = sampleColorStats(imageProxy)
-        val sceneCtx = buildSceneContext(imageProxy, stats)
+        val sceneCtx = buildSceneContext(stats)
         lastPrimaryFaceCenter = sceneCtx.primaryFaceCenter
         scheduleMlIfReady(imageProxy, isFrontCamera, profile, nowMs)
         return DecisionEngine.decide(stats, sceneCtx, prefs, profile).also { lastDecision = it }
@@ -111,7 +114,7 @@ class AiBrainCoordinator {
         val uprightBmp = runCatching {
             val raw = imageProxy.toBitmap()
             val rot = imageProxy.imageInfo.rotationDegrees
-            val scale = 240f / maxOf(raw.width, raw.height).coerceAtLeast(1)
+            val scale = (480f / maxOf(raw.width, raw.height).coerceAtLeast(1)).coerceAtMost(1.0f)
             val m = Matrix().apply {
                 postScale(scale, scale)
                 if (rot != 0) postRotate(rot.toFloat())
@@ -137,7 +140,7 @@ class AiBrainCoordinator {
 
         if (faceTask != null) {
             faceTask.addOnSuccessListener { faces ->
-                latestFacesNorm = faces.map { f ->
+                val mapped = faces.map { f ->
                     val b: Rect = f.boundingBox
                     RectFNorm(
                         left = (b.left / w).coerceIn(0f, 1f),
@@ -146,11 +149,14 @@ class AiBrainCoordinator {
                         bottom = (b.bottom / h).coerceIn(0f, 1f),
                     )
                 }
+                latestFacesNorm = mapped
+                latestFaceLuma = mapped.maxByOrNull { it.area }?.let { sampleBitmapRegionLuma(uprightBmp, it) }
             }.addOnCompleteListener {
                 runLabelerOrRelease(profile, input, uprightBmp)
             }
         } else {
             latestFacesNorm = emptyList()
+            latestFaceLuma = null
             runLabelerOrRelease(profile, input, uprightBmp)
         }
     }
@@ -172,14 +178,14 @@ class AiBrainCoordinator {
             }
     }
 
-    private fun buildSceneContext(image: ImageProxy, stats: FrameColorStats): SceneAiContext {
+    private fun buildSceneContext(stats: FrameColorStats): SceneAiContext {
         val faces = latestFacesNorm
         if (faces.isEmpty()) {
             return SceneAiContext(bgLuma = stats.avgLuma, sceneTags = latestTags)
         }
         val primary = faces.maxByOrNull { it.area }!!
         val center = ((primary.left + primary.right) * 0.5f) to ((primary.top + primary.bottom) * 0.5f)
-        val faceLuma = sampleRegionLuma(image, primary) ?: stats.avgLuma
+        val faceLuma = latestFaceLuma ?: stats.avgLuma
         return SceneAiContext(
             faceCount = faces.size,
             faceSizeNorm = primary.area,
@@ -190,13 +196,10 @@ class AiBrainCoordinator {
         )
     }
 
-    private fun sampleRegionLuma(image: ImageProxy, rect: RectFNorm): Double? {
-        val plane = image.planes.firstOrNull() ?: return null
-        val buf = plane.buffer
-        val w = image.width
-        val h = image.height
-        val rowStride = plane.rowStride
-        val pxStride = plane.pixelStride.coerceAtLeast(4)
+    private fun sampleBitmapRegionLuma(bmp: Bitmap, rect: RectFNorm): Double? {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return null
         val x0 = (rect.left * w).toInt().coerceIn(0, w - 1)
         val x1 = (rect.right * w).toInt().coerceIn(x0 + 1, w)
         val y0 = (rect.top * h).toInt().coerceIn(0, h - 1)
@@ -209,14 +212,12 @@ class AiBrainCoordinator {
         while (y < y1) {
             var x = x0
             while (x < x1) {
-                val off = y * rowStride + x * pxStride
-                if (off + 2 < buf.capacity()) {
-                    val r = (buf.get(off).toInt() and 0xFF) / 255.0
-                    val g = (buf.get(off + 1).toInt() and 0xFF) / 255.0
-                    val b = (buf.get(off + 2).toInt() and 0xFF) / 255.0
-                    sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
-                    count++
-                }
+                val px = bmp.getPixel(x, y)
+                val r = ((px shr 16) and 0xFF) / 255.0
+                val g = ((px shr 8) and 0xFF) / 255.0
+                val b = (px and 0xFF) / 255.0
+                sum += 0.2126 * r + 0.7152 * g + 0.0722 * b
+                count++
                 x += stepX
             }
             y += stepY
